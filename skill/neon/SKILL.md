@@ -40,7 +40,7 @@ Kỹ năng này kết nối **IDE Agent cục bộ (chạy model nhanh, context 
 ### Quy trình 5 Nhịp:
 1. **Nhịp 1 — Gửi hồ sơ & bằng chứng thực địa (IDE Agent):** Gom ngữ cảnh/lỗi cần thẩm định vào `neon_prompt.txt`, gọi `neon-bridge.js --mode dialectic --model neon --thinking high --with-mcp --auto-rotate`.
 2. **Nhịp 2 — Rà soát độc lập (`4 Neon Cao`):** Gọi `@LocalReadOnly` (`read_code_batch` tối đa 10 vùng/lần, `read_file_lines` tối đa `1000` dòng/lần, `list_symbols`, `search_code`, `git_audit`) kiểm tra toàn repo, chỉ rõ lỗ hổng/rủi ro kèm `file:line`.
-3. **Nhịp 3 — Phản biện ngược (IDE Agent):** Kiểm chứng từng luận điểm trên mã nguồn & test thật; nếu phát hiện đoán nhầm/thiếu case biên, viết phản biện gửi tiếp qua `--continue --mode dialectic`.
+3. **Nhịp 3 — Phản biện ngược (IDE Agent):** Kiểm chứng từng luận điểm trên mã nguồn & test thật; nếu phát hiện đoán nhầm/thiếu case biên, viết phản biện gửi tiếp qua `--continue --mode dialectic`. *(Lưu ý: hễ vừa sửa tệp xong mà gửi `--continue`, bắt buộc nhắc rõ trong prompt yêu cầu Neon gọi lại `@LocalReadOnly` đọc bản mới nhất trên đĩa, tránh đọc nhầm kết quả cũ từ lượt trước).*
 4. **Nhịp 4 — Hội tụ phương án (`--continue`):** Trao đổi tiếp đến khi cả hai bên thống nhất một phương án tối giản, sạch nhất.
 5. **Nhịp 5 — Thi công & Nghiệm thu:** IDE Agent sửa code, chạy full test thật và báo cáo kết quả cho người dùng.
 

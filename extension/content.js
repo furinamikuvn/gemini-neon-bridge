@@ -595,7 +595,7 @@
         job.targetModel,
         job.targetThinking,
         totalElapsedSec,
-        promptToPaste.length,
+        cleanPrompt.length,
         markdown.length,
         job.strictNeon,
         initHdCount

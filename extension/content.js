@@ -448,28 +448,33 @@
       document.execCommand('delete', false, null);
       await sleep(250);
 
-      const promptToPaste = job.finalPrompt;
-      if (job.withMcp && !/^@LocalReadOnly\b/i.test(promptToPaste.trim())) {
+      const rawPrompt = String(job.finalPrompt || '');
+      const cleanPrompt = job.withMcp
+        ? rawPrompt.replace(/^\s*`@?LocalReadOnly`?\s*/i, '').trimStart()
+        : rawPrompt;
+      const mcpFallbackText = `@LocalReadOnly ${cleanPrompt}`;
+
+      if (job.withMcp) {
         pasteIntoEditor(editor, '@LocalReadOnly ');
         await sleep(450);
         const chipOk = Boolean(editor.querySelector('[data-at-mention-chip="true"], .inline-chip'));
         if (chipOk) {
-          pasteIntoEditor(editor, promptToPaste);
+          pasteIntoEditor(editor, ` ${cleanPrompt}`);
           await sleep(500);
         } else {
           document.execCommand('selectAll', false, null);
           document.execCommand('delete', false, null);
           await sleep(150);
-          pasteIntoEditor(editor, `@LocalReadOnly\n${promptToPaste}`);
+          pasteIntoEditor(editor, mcpFallbackText);
           await sleep(500);
         }
       } else {
-        pasteIntoEditor(editor, promptToPaste);
+        pasteIntoEditor(editor, cleanPrompt);
         await sleep(500);
       }
 
       if ((editor.innerText || '').trim().length < 5) {
-        document.execCommand('insertText', false, job.withMcp && !/^@LocalReadOnly\b/i.test(promptToPaste.trim()) ? `@LocalReadOnly\n${promptToPaste}` : promptToPaste);
+        document.execCommand('insertText', false, job.withMcp ? mcpFallbackText : cleanPrompt);
         await sleep(500);
       }
 

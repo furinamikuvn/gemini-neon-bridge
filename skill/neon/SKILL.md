@@ -86,6 +86,7 @@ node bridge/neon-bridge.js `
 
 - **Ngân sách gọi tool mỗi lượt:** Gemini Web chỉ cho phép khoảng `15–25` bước gọi tool trong một lượt trả lời. Nếu prompt bắt đọc lan man quá nhiều tệp rời rạc, lượt trả lời cuối có thể chạm trần (`0 tool calls remaining`) và rơi về câu fallback.
 - **Cách dùng tối ưu:**
+  - Khi bật `--with-mcp`, không tự viết `@LocalReadOnly[...]` hay `@LocalReadOnly\n...` dính liền ở đầu prompt; luôn để khoảng trắng sau `@LocalReadOnly ` (extension tự động chuẩn hóa và tách khoảng trắng khi dán chip).
   - Nếu connector `LocalReadOnly` đã nạp **`read_code_batch`**, ưu tiên gom tối đa `10` vùng (`1000` dòng/vùng, tổng `160 KB`) vào 1–2 lần gọi.
   - Nếu chưa làm mới connector (chỉ có `read_file_lines`), hãy ghim sẵn danh sách `3–8` vùng `file:start-end` trong prompt và dặn rõ chỉ gọi tối đa `8–10` tool calls/lượt; khi cần kiểm toán thêm vùng khác thì nối tiếp bằng `--continue`.
   - Nếu một URL chat cũ đã rơi vào trạng thái `tool = 0`, hãy dùng `--new` để mở phiên chat mới thay vì `--continue` vào chính URL đó.

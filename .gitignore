@@ -1,0 +1,26 @@
+# Secrets & Credentials
+.secret_key
+*.key
+*.pem
+*.p12
+*.pfx
+.env
+.env.*
+*.json.bak
+
+# Local Runtime State & Browser Profiles (NEVER COMMIT)
+runtime_data/
+browser_profile_*/
+bridge/config/pool_state.json
+bridge/runtime/
+bridge/ledger/
+last_neon_chat.json
+*.log
+
+# Python / Node / OS
+mcp-server/.venv/
+__pycache__/
+*.pyc
+node_modules/
+.DS_Store
+Thumbs.db

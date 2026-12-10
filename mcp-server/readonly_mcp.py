@@ -1,0 +1,484 @@
+import fnmatch
+import os
+import re
+import secrets
+import subprocess
+from pathlib import Path
+from fastmcp import FastMCP
+
+# === CHỈNH SỬA DANH SÁCH THƯ MỤC ĐƯỢC PHÉP ĐỌC TẠI ĐÂY ===
+# Lưu ý bảo mật: Chỉ trỏ vào thư mục dự án cụ thể, TUYỆT ĐỐI KHÔNG trỏ vào gốc C:\ hoặc D:\
+ALLOWED_DIRS: dict[str, Path] = {
+    "workspace": Path(__file__).parent / "workspace",
+    "projects": Path(r"D:\Projects\SampleRepo"),
+}
+
+# Đường dẫn gốc thư mục trên domain Cloudflare Tunnel của bạn (chỉ dùng để hiển thị log hướng dẫn)
+PUBLIC_MCP_HOST = os.environ.get("MCP_PUBLIC_HOST", "https://mcp.your-domain.example")
+
+BLOCKED_NAMES = {
+    ".env",
+    ".env.local",
+    ".env.production",
+    ".sealed_key",
+    ".secret_key",
+    "id_rsa",
+    "id_ed25519",
+    "secrets.json",
+    "credentials.json",
+    "pool_state.json",
+}
+BLOCKED_SUFFIXES = {".pem", ".key", ".p12", ".pfx"}
+BINARY_SUFFIXES = {
+    ".mft", ".bak", ".exe", ".dll", ".pdb", ".bin", ".png", ".jpg", ".jpeg",
+    ".webp", ".gif", ".ico", ".woff", ".woff2", ".db", ".db-shm", ".db-wal",
+    ".zip", ".tar", ".gz", ".pdf", ".asar", ".pak", ".node",
+}
+IGNORED_DIRS = {".git", "node_modules", "target", ".venv", "venv", "__pycache__", "dist", "build", ".next"}
+MAX_BYTES = 100_000  # Tối đa 100 KB / lần đọc đơn
+MAX_BATCH_BYTES = 160_000  # Tối đa 160 KB cho 1 lần đọc gộp nhiều vùng
+MAX_BATCH_TARGETS = 10
+MAX_FIND_RESULTS = 300
+MAX_SLICE_LINES = 1000
+DEFAULT_SLICE_LINES = 800
+MAX_SYMBOLS = 450
+MAX_SEARCH_HITS = 120
+SAFE_GIT_REF_RE = re.compile(r"^[A-Za-z0-9_./~^][A-Za-z0-9_./~^-]{0,63}$")
+
+KEY_FILE = Path(__file__).parent / ".secret_key"
+if KEY_FILE.exists():
+    SECRET_TOKEN = KEY_FILE.read_text(encoding="utf-8").strip()
+else:
+    SECRET_TOKEN = secrets.token_hex(24)
+    KEY_FILE.write_text(SECRET_TOKEN, encoding="utf-8")
+
+mcp = FastMCP(name="LocalReadOnly")
+
+
+def _is_blocked_file(path: Path) -> bool:
+    return path.name in BLOCKED_NAMES or path.suffix.lower() in BLOCKED_SUFFIXES
+
+
+def _is_likely_binary(path: Path) -> bool:
+    if path.suffix.lower() in BINARY_SUFFIXES:
+        return True
+    try:
+        with path.open("rb") as fh:
+            chunk = fh.read(2048)
+        return b"\x00" in chunk
+    except OSError:
+        return True
+
+
+def _read_text_capped(path: Path) -> str:
+    data = path.read_bytes()
+    if len(data) > MAX_BYTES:
+        return (
+            data[:MAX_BYTES].decode("utf-8", errors="replace")
+            + "\n\n[...Da cat bot vi vuot qua 100 KB. Hay dung read_file_lines(root, rel_path, start_line, end_line) de doc tiep tung doan!]"
+        )
+    return data.decode("utf-8", errors="replace")
+
+
+def _get_root(root: str) -> Path:
+    if root not in ALLOWED_DIRS:
+        valid = ", ".join(ALLOWED_DIRS.keys())
+        raise ValueError(f"Thu muc goc '{root}' khong hop le. Cac muc cho phep: {valid}")
+    base = ALLOWED_DIRS[root].resolve()
+    if not base.exists():
+        raise ValueError(f"Thu muc '{root}' ({base}) chua ton tai tren may.")
+    return base
+
+
+def _safe_path(root: str, rel_path: str) -> Path:
+    base = _get_root(root)
+    target = (base / rel_path).resolve()
+    if not target.is_relative_to(base):
+        raise ValueError("Truy cap bi tu choi: duong dan nam ngoai thu muc cho phep.")
+    if _is_blocked_file(target):
+        raise ValueError("Truy cap bi tu choi: tep nhay cam bi chan.")
+    return target
+
+
+@mcp.tool
+def list_roots() -> dict[str, str]:
+    """Liet ke danh sach cac thu muc goc (alias) duoc phep doc tren may."""
+    return {
+        alias: ("OK" if path.exists() else "KHONG TON TAI")
+        for alias, path in ALLOWED_DIRS.items()
+    }
+
+
+@mcp.tool
+def list_dir(root: str = "projects", rel_path: str = ".") -> list[str]:
+    """Liet ke tep va thu muc con trong mot thu muc goc (root) duoc cap quyen."""
+    target = _safe_path(root, rel_path)
+    if not target.is_dir():
+        raise ValueError("Duong dan khong phai thu muc.")
+    return sorted(
+        f"{p.name}/" if p.is_dir() else p.name
+        for p in target.iterdir()
+        if not _is_blocked_file(p) and p.name not in IGNORED_DIRS
+    )
+
+
+@mcp.tool
+def read_file(root: str, rel_path: str) -> str:
+    """Doc noi dung tep van ban trong thu muc goc (chi doc, toi da 100 KB)."""
+    target = _safe_path(root, rel_path)
+    if not target.is_file():
+        raise ValueError("Khong tim thay tep.")
+    if _is_likely_binary(target):
+        raise ValueError("Tep nhi phan khong ho tro doc van ban.")
+    return _read_text_capped(target)
+
+
+@mcp.tool
+def find_files(root: str = "projects", pattern: str = "*", max_depth: int = 5) -> list[str]:
+    """Tim kiem tep theo mau glob (vi du: '*.py', '*.rs', '*.ts') trong thu muc goc voi gioi han do sau."""
+    base = _get_root(root)
+    results: list[str] = []
+    base_depth = len(base.parts)
+
+    for dirpath, dirnames, filenames in os.walk(base):
+        current = Path(dirpath)
+        depth = len(current.parts) - base_depth
+        if depth >= max_depth:
+            dirnames[:] = []
+        else:
+            dirnames[:] = [d for d in dirnames if d not in IGNORED_DIRS]
+
+        for fname in filenames:
+            candidate = current / fname
+            if _is_blocked_file(candidate):
+                continue
+            if fnmatch.fnmatch(fname, pattern):
+                resolved = candidate.resolve()
+                if resolved.is_relative_to(base):
+                    results.append(str(resolved.relative_to(base)))
+                    if len(results) >= MAX_FIND_RESULTS:
+                        return sorted(results)
+    return sorted(results)
+
+
+def _read_numbered_slice(
+    root: str,
+    rel_path: str,
+    start_line: int = 1,
+    end_line: int = DEFAULT_SLICE_LINES,
+    byte_budget: int = MAX_BYTES,
+) -> str:
+    target = _safe_path(root, rel_path)
+    if not target.is_file():
+        raise ValueError("Khong tim thay tep.")
+    if _is_likely_binary(target):
+        raise ValueError("Tep nhi phan khong ho tro doc van ban.")
+
+    size_bytes = target.stat().st_size
+    lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+    total = len(lines)
+    if total == 0:
+        return f"[File: {rel_path} | 0 lines | {size_bytes} bytes]\n(empty file)"
+
+    if start_line < 0:
+        tail_n = min(abs(start_line), MAX_SLICE_LINES)
+        s = max(1, total - tail_n + 1)
+        e = total
+    else:
+        s = max(1, min(start_line, total))
+        requested_end = end_line if end_line >= s else s + DEFAULT_SLICE_LINES - 1
+        e = min(total, requested_end, s + MAX_SLICE_LINES - 1)
+
+    header = f"[File: {rel_path} | Lines {s}-{e} of {total} | {size_bytes} bytes]"
+    numbered: list[str] = [header]
+    total_chars = len(header)
+    for idx in range(s, e + 1):
+        entry = f"{idx}: {lines[idx - 1]}"
+        if total_chars + len(entry) + 1 > byte_budget:
+            numbered.append(f"[...Dung som do vuot gioi han {byte_budget // 1000} KB]")
+            break
+        numbered.append(entry)
+        total_chars += len(entry) + 1
+    return "\n".join(numbered)
+
+
+@mcp.tool
+def read_file_lines(root: str, rel_path: str, start_line: int = 1, end_line: int = DEFAULT_SLICE_LINES) -> str:
+    """Doc theo khoang dong (1-indexed, toi da 1000 dong/lan) cho cac tep lon ma khong bi cat duoi.
+    Neu truyen start_line < 0 (vi du -120) se doc N dong cuoi tep.
+    Neu can doc nhieu tep hoac nhieu vung cung luc, hay uu tien goi read_code_batch de giam so vong tool-call.
+    """
+    return _read_numbered_slice(root, rel_path, start_line, end_line, MAX_BYTES)
+
+
+def _parse_batch_spec(spec: str, default_root: str) -> tuple[str, str, int, int]:
+    """Phan tich chuoi 'path:start-end' hoac 'root:path:start-end' thanh (root, rel_path, start, end)."""
+    raw = spec.strip()
+    item_root = default_root
+    for known_root in ALLOWED_DIRS.keys():
+        prefix = f"{known_root}:"
+        if raw.startswith(prefix):
+            item_root = known_root
+            raw = raw[len(prefix):]
+            break
+
+    start_line = 1
+    end_line = DEFAULT_SLICE_LINES
+    m = re.match(r"^(.+?):(-?\d+)(?:-(\d+))?$", raw)
+    if m:
+        rel_path = m.group(1).strip()
+        start_line = int(m.group(2))
+        end_line = int(m.group(3)) if m.group(3) else (start_line + DEFAULT_SLICE_LINES - 1)
+    else:
+        rel_path = raw
+    return item_root, rel_path, start_line, end_line
+
+
+@mcp.tool
+def read_code_batch(root: str = "projects", specs: list[str] = []) -> str:
+    """Doc gop nhieu vung ma nguon/tai lieu trong DUY NHAT 1 lan goi tool (toi da 10 muc, tong tran 160 KB).
+    Truyen danh sach chuoi 'specs' dang 'rel_path:start-end' (hoac 'root:rel_path:start-end'), vi du:
+    ['src/app.py:1-250', 'src/core/engine.py:100-400'].
+    """
+    if not specs:
+        raise ValueError("Can truyen danh sach 'specs' khong rong.")
+    if len(specs) > MAX_BATCH_TARGETS:
+        raise ValueError(f"Toi da {MAX_BATCH_TARGETS} muc trong mot lan read_code_batch.")
+
+    sections: list[str] = []
+    used_bytes = 0
+    for idx, spec in enumerate(specs, start=1):
+        if not isinstance(spec, str) or not spec.strip():
+            sections.append(f"=== [{idx}/{len(specs)}] INVALID SPEC ===\n[Error: Chuoi rong]")
+            continue
+
+        item_root, rel_path, start_line, end_line = _parse_batch_spec(spec, root)
+        remaining = MAX_BATCH_BYTES - used_bytes
+        if remaining < 512:
+            sections.append(f"=== [{idx}/{len(specs)}] {rel_path} ===\n[Skipped: Da cham tran {MAX_BATCH_BYTES // 1000} KB cua goi batch]")
+            continue
+
+        try:
+            body = _read_numbered_slice(
+                item_root,
+                rel_path,
+                start_line=start_line,
+                end_line=end_line,
+                byte_budget=min(MAX_BYTES, remaining),
+            )
+            block = f"=== [{idx}/{len(specs)}] {item_root}:{rel_path} ===\n{body}"
+        except Exception as exc:
+            block = f"=== [{idx}/{len(specs)}] {item_root}:{rel_path} ===\n[Error: {exc}]"
+        used_bytes += len(block.encode("utf-8", errors="replace")) + 2
+        sections.append(block)
+
+    return "\n\n".join(sections)
+
+
+@mcp.tool
+def list_symbols(root: str = "projects", rel_path: str = "", include_private_fn: bool = True) -> dict:
+    """Trich muc luc cau truc (struct/fn trong Rust; heading trong Markdown; def/class trong Python; function/class trong JS/TS) kem so dong."""
+    target = _safe_path(root, rel_path)
+    if not target.is_file():
+        raise ValueError("Khong tim thay tep.")
+    if _is_likely_binary(target):
+        raise ValueError("Tep nhi phan khong ho tro trich ky hieu.")
+
+    size_bytes = target.stat().st_size
+    lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+    suffix = target.suffix.lower()
+    symbols: list[dict[str, object]] = []
+
+    if suffix == ".rs":
+        rust_re = re.compile(
+            r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+)?(mod|struct|enum|trait|impl|fn|const|type)\b"
+        )
+        for idx, line in enumerate(lines, start=1):
+            m = rust_re.match(line)
+            if not m:
+                continue
+            kind = m.group(1)
+            stripped = line.strip()
+            if kind == "fn" and not include_private_fn and not stripped.startswith("pub"):
+                continue
+            sig = stripped.rstrip("{").strip()
+            symbols.append({"line": idx, "kind": kind, "signature": sig[:160]})
+    elif suffix in {".md", ".markdown"}:
+        md_re = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
+        for idx, line in enumerate(lines, start=1):
+            m = md_re.match(line)
+            if m:
+                symbols.append({"line": idx, "kind": f"h{len(m.group(1))}", "signature": m.group(2)[:160]})
+    elif suffix == ".py":
+        py_re = re.compile(r"^(\s*)(?:async\s+)?(def|class)\s+([A-Za-z0-9_]+.*)$")
+        for idx, line in enumerate(lines, start=1):
+            m = py_re.match(line)
+            if m:
+                indent = len(m.group(1))
+                kind = m.group(2)
+                if indent > 4 and kind == "def" and not include_private_fn:
+                    continue
+                symbols.append({"line": idx, "kind": kind, "signature": line.strip().rstrip(":")[:160]})
+    else:
+        gen_re = re.compile(r"^\s*(?:export\s+)?(?:async\s+)?(function|class|const|interface|type)\s+[A-Za-z0-9_]+")
+        for idx, line in enumerate(lines, start=1):
+            m = gen_re.match(line)
+            if m:
+                symbols.append({"line": idx, "kind": m.group(1), "signature": line.strip().rstrip("{")[:160]})
+
+    truncated = len(symbols) > MAX_SYMBOLS
+    return {
+        "root": root,
+        "rel_path": rel_path,
+        "total_lines": len(lines),
+        "size_bytes": size_bytes,
+        "symbol_count": len(symbols),
+        "truncated": truncated,
+        "symbols": symbols[:MAX_SYMBOLS],
+    }
+
+
+@mcp.tool
+def search_code(
+    root: str = "projects",
+    query: str = "",
+    path_prefix: str = "",
+    glob: str = "*",
+    regex: bool = False,
+    case_sensitive: bool = True,
+    max_hits: int = 60,
+) -> list[dict[str, object]]:
+    """Tim kiem chuoi hoac regex trong ma nguon/tai lieu (tra ve file, so dong, doan ma)."""
+    if not query:
+        raise ValueError("Can truyen tham so 'query' khong rong.")
+    limit = max(1, min(max_hits, MAX_SEARCH_HITS))
+
+    flags = 0 if case_sensitive else re.IGNORECASE
+    compiled = re.compile(query, flags) if regex else None
+    needle = query if case_sensitive else query.lower()
+
+    base = _get_root(root)
+    search_root = _safe_path(root, path_prefix) if path_prefix.strip() else base
+    if search_root.is_file():
+        files_iter = [search_root]
+    elif search_root.is_dir():
+        files_iter = []
+        for dirpath, dirnames, filenames in os.walk(search_root):
+            dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
+            for fname in sorted(filenames):
+                candidate = Path(dirpath) / fname
+                if not _is_blocked_file(candidate) and fnmatch.fnmatch(fname, glob):
+                    files_iter.append(candidate)
+    else:
+        raise ValueError("path_prefix khong ton tai.")
+
+    hits: list[dict[str, object]] = []
+    for fpath in files_iter:
+        resolved = fpath.resolve()
+        if not resolved.is_relative_to(base) or _is_blocked_file(resolved) or _is_likely_binary(resolved):
+            continue
+        rel = str(resolved.relative_to(base)).replace("\\", "/")
+        try:
+            text_lines = resolved.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for idx, line in enumerate(text_lines, start=1):
+            matched = bool(compiled.search(line)) if compiled else (needle in (line if case_sensitive else line.lower()))
+            if matched:
+                hits.append({"file": rel, "line": idx, "text": line.strip()[:240]})
+                if len(hits) >= limit:
+                    return hits
+    return hits
+
+
+def _run_git(base: Path, args: list[str]) -> str:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=str(base),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=10,
+        shell=False,
+    )
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()
+        raise ValueError(f"Lenh git that bai: {err[:300]}")
+    return proc.stdout
+
+
+@mcp.tool
+def git_audit(
+    root: str = "projects",
+    mode: str = "status",
+    ref_spec: str = "HEAD~1..HEAD",
+    path_filter: str = "src/",
+    max_lines: int = 300,
+) -> str:
+    """Kiem toan Git chi-doc (whitelist an toan): status | log | diff | diff_stat."""
+    base = _get_root(root)
+    if not (base / ".git").exists():
+        raise ValueError(f"Thu muc '{root}' khong phai Git repository.")
+
+    clean_mode = mode.strip().lower()
+    if clean_mode == "status":
+        return _run_git(base, ["status", "--short", "--branch"])
+
+    if clean_mode == "log":
+        n = max(1, min(max_lines, 30))
+        return _run_git(base, ["log", f"-n{n}", "--oneline", "--decorate"])
+
+    clean_ref = ref_spec.strip()
+    if clean_ref and not SAFE_GIT_REF_RE.match(clean_ref):
+        raise ValueError("ref_spec khong hop le.")
+
+    clean_path = path_filter.strip().replace("\\", "/")
+    if clean_path:
+        if clean_path.startswith("-"):
+            raise ValueError("path_filter khong duoc bat dau bang '-'.")
+        resolved_filter = (base / clean_path).resolve()
+        if not resolved_filter.is_relative_to(base):
+            raise ValueError("path_filter nam ngoai thu muc goc.")
+        if _is_blocked_file(resolved_filter):
+            raise ValueError("path_filter tro toi tep bi chan.")
+
+    if clean_mode == "diff_stat":
+        args = ["diff", "--stat"]
+        if clean_ref:
+            args.append(clean_ref)
+        if clean_path:
+            args.extend(["--", clean_path])
+        return _run_git(base, args)
+
+    if clean_mode == "diff":
+        args = ["diff", "--unified=3"]
+        if clean_ref:
+            args.append(clean_ref)
+        if clean_path:
+            args.extend(["--", clean_path])
+        out = _run_git(base, args)
+        lines = out.splitlines()
+        cap = max(20, min(max_lines, 500))
+        if len(lines) > cap:
+            out = "\n".join(lines[:cap]) + f"\n\n[...Da cat bot: {len(lines)} dong tong, chi hien {cap} dong dau]"
+        if len(out.encode("utf-8", errors="replace")) > MAX_BYTES:
+            out = out.encode("utf-8", errors="replace")[:MAX_BYTES].decode("utf-8", errors="replace") + "\n\n[...Cat bot do vuot 100 KB]"
+        return out or "(Khong co thay doi diff)"
+
+    raise ValueError("mode khong hop le. Dung: status | log | diff | diff_stat")
+
+
+if __name__ == "__main__":
+    ALLOWED_DIRS["workspace"].mkdir(parents=True, exist_ok=True)
+    secret_path = f"/mcp-{SECRET_TOKEN}"
+    print("=" * 60)
+    print("Cac thu muc duoc cap quyen (Read-Only):")
+    for alias, path in ALLOWED_DIRS.items():
+        status = "OK" if path.exists() else "CHUA TON TAI"
+        print(f"  - {alias}: {path} [{status}]")
+    print(f"URL gan vao Gemini Web: {PUBLIC_MCP_HOST.rstrip('/')}{secret_path}")
+    print("(Luu y: Giu kin URL tren, khong chia se cong khai!)")
+    print("=" * 60)
+    port = int(os.environ.get("MCP_PORT", "8091"))
+    mcp.run(transport="http", host="127.0.0.1", port=port, path=secret_path)

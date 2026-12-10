@@ -1,0 +1,12 @@
+{
+  "name": "gemini-neon-bridge",
+  "version": "1.0.0",
+  "description": "Zero-CDP Dual-Brain bridge connecting local IDE agent with Gemini Web (Neon High + LocalReadOnly MCP)",
+  "main": "neon-bridge.js",
+  "bin": {
+    "neon-bridge": "./neon-bridge.js"
+  },
+  "dependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}

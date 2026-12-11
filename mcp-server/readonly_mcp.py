@@ -4,6 +4,8 @@ import re
 import secrets
 import subprocess
 from pathlib import Path
+import docx
+import pymupdf
 from fastmcp import FastMCP
 
 # === CHỈNH SỬA DANH SÁCH THƯ MỤC ĐƯỢC PHÉP ĐỌC TẠI ĐÂY ===
@@ -131,6 +133,120 @@ def read_file(root: str, rel_path: str) -> str:
     if _is_likely_binary(target):
         raise ValueError("Tep nhi phan khong ho tro doc van ban.")
     return _read_text_capped(target)
+
+
+def _extract_docx_blocks(document: "docx.Document") -> list[str]:
+    """Trich xuat doan van, bang bieu va textbox trong .docx theo dung thu tu xuat hien."""
+    from docx.oxml.ns import qn
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    blocks: list[str] = []
+    tidx = 0
+    for child in document.element.body.iterchildren():
+        if child.tag == qn("w:p"):
+            p = Paragraph(child, document)
+            t = p.text.strip()
+            if t:
+                style = p.style.name if p.style else ""
+                blocks.append(f"## {t}" if style.startswith("Heading") else t)
+            for txbx in child.findall(".//" + qn("w:txbxContent")):
+                tb_lines = []
+                for p_el in txbx.findall(".//" + qn("w:p")):
+                    txt = "".join(p_el.itertext()).strip()
+                    if txt:
+                        tb_lines.append(txt)
+                if tb_lines:
+                    blocks.append("[Textbox] " + " ".join(tb_lines))
+        elif child.tag == qn("w:tbl"):
+            tidx += 1
+            tbl = Table(child, document)
+            t_lines = [f"\n[Table {tidx}]"]
+            for ridx, row in enumerate(tbl.rows):
+                cells = [c.text.strip().replace("\n", " ").replace("|", "\\|") for c in row.cells]
+                t_lines.append("| " + " | ".join(cells) + " |")
+                if ridx == 0 and cells:
+                    t_lines.append("| " + " | ".join("---" for _ in cells) + " |")
+            blocks.append("\n".join(t_lines))
+    return blocks
+
+
+@mcp.tool
+def read_document(
+    root: str = "projects",
+    rel_path: str = "",
+    start_page: int = 1,
+    end_page: int = 15,
+) -> str:
+    """Doc tai lieu Word (.docx) hoac PDF (.pdf) dang text theo trang (toi da 20 trang/lan, tran 350 KB).
+    Voi .docx, tu dong phan trang ao (~15.000 ky tu/trang) theo dung thu tu doan van, bang bieu va textbox.
+    """
+    target = _safe_path(root, rel_path)
+    if not target.is_file():
+        raise ValueError("Khong tim thay tep.")
+    suffix = target.suffix.lower()
+
+    if suffix == ".pdf":
+        with pymupdf.open(str(target)) as doc:
+            total = len(doc)
+            if total == 0:
+                return f"[PDF: {rel_path} | 0 pages]"
+            s = max(1, min(start_page, total))
+            e = min(total, max(s, end_page), s + 19)
+            chunks = [f"[PDF: {rel_path} | Pages {s}-{e} of {total}]"]
+            used = len(chunks[0])
+            for pno in range(s, e + 1):
+                txt = (doc[pno - 1].get_text("text") or "").strip()
+                if len(txt) < 20:
+                    entry = f"\n--- [Page {pno}/{total}] ---\n[Trang it chu hoac la trang scan anh (< 20 ky tu text)]\n{txt}"
+                else:
+                    entry = f"\n--- [Page {pno}/{total}] ---\n{txt}"
+                entry_bytes = len(entry.encode("utf-8", errors="replace"))
+                if used + entry_bytes > MAX_BYTES:
+                    chunks.append(f"\n[...Dung som o Page {pno} do vuot gioi han {MAX_BYTES // 1000} KB]")
+                    break
+                chunks.append(entry)
+                used += entry_bytes
+            return "\n".join(chunks)
+
+    if suffix == ".docx":
+        document = docx.Document(str(target))
+        blocks = _extract_docx_blocks(document)
+        if not blocks:
+            return f"[DOCX: {rel_path} | 0 pages]"
+
+        page_char_limit = 15_000
+        pages: list[list[str]] = []
+        cur_page: list[str] = []
+        cur_chars = 0
+        for blk in blocks:
+            blk_len = len(blk)
+            if cur_page and (cur_chars + blk_len > page_char_limit):
+                pages.append(cur_page)
+                cur_page = [blk]
+                cur_chars = blk_len
+            else:
+                cur_page.append(blk)
+                cur_chars += blk_len + 1
+        if cur_page:
+            pages.append(cur_page)
+
+        total = len(pages)
+        s = max(1, min(start_page, total))
+        e = min(total, max(s, end_page), s + 19)
+        chunks = [f"[DOCX: {rel_path} | Pages {s}-{e} of {total}]"]
+        used = len(chunks[0])
+        for pno in range(s, e + 1):
+            entry = f"\n--- [Page {pno}/{total}] ---\n" + "\n".join(pages[pno - 1])
+            entry_bytes = len(entry.encode("utf-8", errors="replace"))
+            if used + entry_bytes > MAX_BYTES:
+                chunks.append(f"\n[...Dung som o Page {pno} do vuot gioi han {MAX_BYTES // 1000} KB]")
+                break
+            chunks.append(entry)
+            used += entry_bytes
+        return "\n".join(chunks)
+
+    raise ValueError("Chi ho tro tep .pdf hoac .docx. Voi tep code/text hay dung read_file.")
 
 
 @mcp.tool

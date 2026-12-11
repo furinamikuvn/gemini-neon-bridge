@@ -268,12 +268,17 @@
     const ctxRegex = /(LocalReadOnly|Cho phép Gemini|Allow Gemini|list roots|read file|read code batch|search code|list symbols|git audit)/i;
     const btns = Array.from(document.querySelectorAll('button, [role="button"]'));
     for (const btn of btns) {
-      if (!isVisible(btn)) continue;
+      if (!isVisible(btn) || btn.disabled || btn.getAttribute('aria-disabled') === 'true') continue;
+      const prevClicks = Number(btn.dataset.bridgeMcpClicks || 0);
+      const prevTs = Number(btn.dataset.bridgeMcpTs || 0);
+      if (prevClicks >= 2 || (prevTs && Date.now() - prevTs < 15000)) continue;
       const label = ((btn.innerText || '') + ' ' + (btn.getAttribute('aria-label') || '')).trim();
       if (!allowRegex.test(label)) continue;
       let probe = btn.closest('model-response, mat-card, [role="dialog"], .tool-confirmation, .extension-permission, div');
       for (let hop = 0; hop < 4 && probe; hop++) {
         if (ctxRegex.test(probe.innerText || '')) {
+          btn.dataset.bridgeMcpClicks = String(prevClicks + 1);
+          btn.dataset.bridgeMcpTs = String(Date.now());
           btn.click();
           return true;
         }
@@ -517,8 +522,8 @@
           lastGrowthTime = Date.now();
           lastMcpActionTime = Date.now();
           answeredEarly = false;
+          stableTicks = 0;
           await sleep(1200);
-          continue;
         }
 
         const domQuota = checkDOMQuota(initHdCount);

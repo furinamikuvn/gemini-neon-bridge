@@ -127,7 +127,20 @@ Nếu bạn muốn tự động hóa nối Antigravity / IDE với Gemini Web (`
    node bridge/neon-bridge.js --status
    ```
    Thấy `[EXT]` ở cột trạng thái là sẵn sàng.
-4. **Cài Skill cho IDE:** Copy thư mục `skill/neon/` vào thư mục skills cấu hình của IDE (sửa đường dẫn trỏ tới `bridge/neon-bridge.js` nếu cần).
+4. **Cài Skill `/neon` cho IDE:** Copy thư mục `skill/neon/` vào thư mục cấu hình skills của IDE (sửa đường dẫn trỏ tới `bridge/neon-bridge.js` nếu cần).
+
+### Skill `/neon` làm gì và có ích gì?
+- **Vai trò:** Là bộ quy tắc điều phối giúp AI Agent trong IDE (Antigravity, Cursor, Claude Code, Codex...) **tự động** gọi `bridge/neon-bridge.js` đúng thời điểm, thay vì bạn phải tự chạy lệnh hoặc copy-paste qua lại giữa IDE và trình duyệt.
+- **Các lệnh hỗ trợ:**
+  - `/neon <đề bài>`: Gửi bài toán sang `4 Neon Cao` (tự đọc repo qua `@LocalReadOnly`) để lập kế hoạch, rồi trả về IDE tự chia việc thi công & chạy test.
+  - `/neon-plan <đề bài>`: Chỉ lập kế hoạch để bạn duyệt trước khi sửa code.
+  - `/neon-tranh-bien <đề bài / lỗi>`: Kích hoạt **Đối thoại Song Não 2 chiều (`--mode dialectic`)** — IDE đọc compiler/test thật để kiểm chứng và phản biện ngược lại Gemini Web, lặp cho tới khi chốt phương án sạch nhất.
+  - `/neon-tiep <nội dung>`: Nối tiếp đúng phiên chat đang dở của từng thư mục dự án (và tự nhắc Neon đọc lại file mới trên đĩa sau khi IDE vừa sửa code).
+  - `/neon-status` / `/neon-login [1|2|3]`: Kiểm tra trạng thái Pool tài khoản hoặc mở Chrome đăng nhập.
+- **Lợi ích thực tế:**
+  - **Tiết kiệm quota IDE:** IDE dùng model nhanh/rẻ quota để viết code & chạy test; việc suy luận nặng và kiểm toán lần 2 đẩy sang quỹ quota riêng của Gemini Web Pro.
+  - **Chống đồng thuận mù quáng:** Ép cả 2 bên phải đưa bằng chứng (`file:line`, `git diff`, log compiler) trước khi chốt phương án.
+  - **Tối ưu sẵn cho repo lớn:** Tự áp dụng ngân sách tool-call, ưu tiên `read_code_batch` (`500 KB`), `read_file` (`350 KB`), `read_file_lines` (`2500` dòng/lần) để không bị chạm trần số bước gọi tool trên Gemini Web.
 
 ---
 

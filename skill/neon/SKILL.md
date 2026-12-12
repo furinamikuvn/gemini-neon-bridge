@@ -39,7 +39,7 @@ Kỹ năng này kết nối **IDE Agent cục bộ (chạy model nhanh, context 
 
 ### Quy trình 5 Nhịp:
 1. **Nhịp 1 — Gửi hồ sơ & bằng chứng thực địa (IDE Agent):** Gom ngữ cảnh/lỗi cần thẩm định vào `neon_prompt.txt`, gọi `neon-bridge.js --mode dialectic --model neon --thinking high --with-mcp --auto-rotate`.
-2. **Nhịp 2 — Rà soát độc lập (`4 Neon Cao`):** Gọi `@LocalReadOnly` (`read_code_batch` tối đa 10 vùng/lần trần `500 KB`, `read_file` tới `350 KB`, `read_file_lines` tối đa `2500` dòng/lần, `list_symbols`, `search_code`, `git_audit`) kiểm tra toàn repo, chỉ rõ lỗ hổng/rủi ro kèm `file:line`.
+2. **Nhịp 2 — Rà soát độc lập (`4 Neon Cao`):** Gọi `@LocalReadOnly` (`read_code_batch` tối đa 10 vùng/lần trần `500 KB`, `read_file` tới `500 KB`, `read_file_lines` tối đa `2500` dòng/lần, `list_symbols`, `search_code`, `git_audit`) kiểm tra toàn repo, chỉ rõ lỗ hổng/rủi ro kèm `file:line`.
 3. **Nhịp 3 — Phản biện ngược (IDE Agent):** Kiểm chứng từng luận điểm trên mã nguồn & test thật; nếu phát hiện đoán nhầm/thiếu case biên, viết phản biện gửi tiếp qua `--continue --mode dialectic`. *(Lưu ý: hễ vừa sửa tệp xong mà gửi `--continue`, bắt buộc nhắc rõ trong prompt yêu cầu Neon gọi lại `@LocalReadOnly` đọc bản mới nhất trên đĩa, tránh đọc nhầm kết quả cũ từ lượt trước).*
 4. **Nhịp 4 — Hội tụ phương án (`--continue`):** Trao đổi tiếp đến khi cả hai bên thống nhất một phương án tối giản, sạch nhất.
 5. **Nhịp 5 — Thi công & Nghiệm thu:** IDE Agent sửa code, chạy full test thật và báo cáo kết quả cho người dùng.
@@ -87,6 +87,6 @@ node bridge/neon-bridge.js `
 - **Ngân sách gọi tool mỗi lượt:** Gemini Web chỉ cho phép khoảng `15–25` bước gọi tool trong một lượt trả lời. Nếu prompt bắt đọc lan man quá nhiều tệp rời rạc, lượt trả lời cuối có thể chạm trần (`0 tool calls remaining`) và rơi về câu fallback.
 - **Cách dùng tối ưu:**
   - Khi bật `--with-mcp`, không tự viết `@LocalReadOnly[...]` hay `@LocalReadOnly\n...` dính liền ở đầu prompt; luôn để khoảng trắng sau `@LocalReadOnly ` (extension tự động chuẩn hóa và tách khoảng trắng khi dán chip).
-  - Nếu connector `LocalReadOnly` đã nạp **`read_code_batch`**, ưu tiên gom tối đa `10` vùng (`2500` dòng/vùng, tổng `500 KB`) vào 1–2 lần gọi (hoặc `read_file` tới `350 KB`).
+  - Nếu connector `LocalReadOnly` đã nạp **`read_code_batch`**, ưu tiên gom tối đa `10` vùng (`2500` dòng/vùng, tổng `500 KB`) vào 1–2 lần gọi (hoặc `read_file` tới `500 KB`).
   - Nếu chưa làm mới connector (chỉ có `read_file_lines`), hãy ghim sẵn danh sách `3–8` vùng `file:start-end` trong prompt và dặn rõ chỉ gọi tối đa `8–10` tool calls/lượt; khi cần kiểm toán thêm vùng khác thì nối tiếp bằng `--continue`.
   - Nếu một URL chat cũ đã rơi vào trạng thái `tool = 0`, hãy dùng `--new` để mở phiên chat mới thay vì `--continue` vào chính URL đó.

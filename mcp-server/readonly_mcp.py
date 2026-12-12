@@ -37,7 +37,7 @@ BINARY_SUFFIXES = {
     ".zip", ".tar", ".gz", ".pdf", ".asar", ".pak", ".node",
 }
 IGNORED_DIRS = {".git", "node_modules", "target", ".venv", "venv", "__pycache__", "dist", "build", ".next"}
-MAX_BYTES = 350_000  # Tối đa 350 KB / lần đọc đơn
+MAX_BYTES = 500_000  # Tối đa 500 KB / lần đọc đơn
 MAX_BATCH_BYTES = 500_000  # Tối đa 500 KB cho 1 lần đọc gộp nhiều vùng
 MAX_BATCH_TARGETS = 10
 MAX_FIND_RESULTS = 300
@@ -126,7 +126,7 @@ def list_dir(root: str = "projects", rel_path: str = ".") -> list[str]:
 
 @mcp.tool
 def read_file(root: str, rel_path: str) -> str:
-    """Doc noi dung tep van ban trong thu muc goc (chi doc, toi da 350 KB)."""
+    """Doc noi dung tep van ban trong thu muc goc (chi doc, toi da 500 KB)."""
     target = _safe_path(root, rel_path)
     if not target.is_file():
         raise ValueError("Khong tim thay tep.")
@@ -178,7 +178,7 @@ def read_document(
     start_page: int = 1,
     end_page: int = 15,
 ) -> str:
-    """Doc tai lieu Word (.docx) hoac PDF (.pdf) dang text theo trang (toi da 20 trang/lan, tran 350 KB).
+    """Doc tai lieu Word (.docx) hoac PDF (.pdf) dang text theo trang (toi da 20 trang/lan, tran 500 KB).
     Voi .docx, tu dong phan trang ao (~15.000 ky tu/trang) theo dung thu tu doan van, bang bieu va textbox.
     """
     target = _safe_path(root, rel_path)

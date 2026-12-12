@@ -140,7 +140,7 @@ Nếu bạn muốn tự động hóa nối Antigravity / IDE với Gemini Web (`
 - **Lợi ích thực tế:**
   - **Tiết kiệm quota IDE:** IDE dùng model nhanh/rẻ quota để viết code & chạy test; việc suy luận nặng và kiểm toán lần 2 đẩy sang quỹ quota riêng của Gemini Web Pro.
   - **Chống đồng thuận mù quáng:** Ép cả 2 bên phải đưa bằng chứng (`file:line`, `git diff`, log compiler) trước khi chốt phương án.
-  - **Tối ưu sẵn cho repo lớn:** Tự áp dụng ngân sách tool-call, ưu tiên `read_code_batch` (`500 KB`), `read_file` (`350 KB`), `read_file_lines` (`2500` dòng/lần) để không bị chạm trần số bước gọi tool trên Gemini Web.
+  - **Tối ưu sẵn cho repo lớn:** Tự áp dụng ngân sách tool-call, ưu tiên `read_code_batch` (`500 KB`), `read_file` (`500 KB`), `read_file_lines` (`2500` dòng/lần) để không bị chạm trần số bước gọi tool trên Gemini Web.
 
 ---
 

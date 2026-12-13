@@ -538,7 +538,7 @@
         const msgEls = Array.from(document.querySelectorAll('message-content, .model-response-text, [data-test-id="model-response"]'));
         const hasNewResponse = msgEls.length > initMsgCount;
         const lastMsg = hasNewResponse ? msgEls[msgEls.length - 1] : null;
-        const msgText = lastMsg ? (lastMsg.innerText || '').trim() : '';
+        const msgText = lastMsg ? (lastMsg.innerText || lastMsg.textContent || '').trim() : '';
 
         lastStatus = { isGenerating, hasAnswerNow, msgCount: msgEls.length, hasNewResponse, msgLen: msgText.length };
 

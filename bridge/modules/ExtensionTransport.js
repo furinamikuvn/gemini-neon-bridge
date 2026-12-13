@@ -14,13 +14,23 @@ function findChromeExecutable() {
   return candidates.find((p) => p && fs.existsSync(p)) || null;
 }
 
+function encodePsCommand(script) {
+  return Buffer.from(script, 'utf16le').toString('base64');
+}
+
 function isProfileChromeRunning(profileDir) {
+  if (process.platform !== 'win32') return false;
   try {
-    const escaped = profileDir.replace(/\\/g, '\\\\').replace(/'/g, "''");
-    const out = execSync(
-      `powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \\"Name = 'chrome.exe'\\" | Where-Object { $_.CommandLine -like '*${escaped}*' -and $_.CommandLine -notmatch '--type=' }).Count"`,
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
-    ).trim();
+    const safeDir = profileDir.replace(/'/g, "''");
+    const psScript = `
+$dir = '${safeDir}'
+(Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($dir, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $_.CommandLine -notmatch '--type=' }).Count
+`;
+    const out = execSync(`powershell -NoProfile -WindowStyle Hidden -EncodedCommand ${encodePsCommand(psScript)}`, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true
+    }).trim();
     return parseInt(out, 10) > 0;
   } catch (_) {
     return false;
@@ -28,13 +38,110 @@ function isProfileChromeRunning(profileDir) {
 }
 
 function stopProfileChrome(profileDir) {
+  if (process.platform !== 'win32') return;
   try {
-    const escaped = profileDir.replace(/\\/g, '\\\\').replace(/'/g, "''");
-    execSync(
-      `powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name = 'chrome.exe'\\" | Where-Object { $_.CommandLine -like '*${escaped}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`,
-      { stdio: 'ignore' }
-    );
+    const safeDir = profileDir.replace(/'/g, "''");
+    const psScript = `
+$dir = '${safeDir}'
+$procs = Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($dir, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+foreach ($p in $procs) {
+  $gp = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue
+  if ($gp -and $gp.MainWindowHandle -ne [IntPtr]::Zero) {
+    $gp.CloseMainWindow() | Out-Null
+  }
+}
+Start-Sleep -Milliseconds 1200
+$rem = Get-CimInstance Win32_Process -Filter "Name = 'chrome.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($dir, [StringComparison]::OrdinalIgnoreCase) -ge 0 }
+foreach ($p in $rem) {
+  Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue
+}
+`;
+    execSync(`powershell -NoProfile -WindowStyle Hidden -EncodedCommand ${encodePsCommand(psScript)}`, {
+      stdio: 'ignore',
+      windowsHide: true
+    });
   } catch (_) {}
+}
+
+function clearCrashState(profileDir) {
+  const prefPath = path.join(profileDir, 'Default', 'Preferences');
+  try {
+    if (!fs.existsSync(prefPath)) return;
+    const raw = fs.readFileSync(prefPath, 'utf8');
+    const fixed = raw
+      .replace(/"exit_type"\s*:\s*"Crashed"/g, '"exit_type":"Normal"')
+      .replace(/"exited_cleanly"\s*:\s*false/g, '"exited_cleanly":true');
+    if (fixed !== raw) {
+      fs.writeFileSync(prefPath, fixed, 'utf8');
+    }
+  } catch (_) {}
+}
+
+function startWindowHider() {
+  if (process.platform !== 'win32') return null;
+  try {
+    const psScript = `
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+namespace NeonBridge {
+  public static class Win32Hide {
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+    public static bool HideByPid(uint targetPid) {
+      bool hidAny = false;
+      EnumWindows((hWnd, lParam) => {
+        uint pid = 0;
+        GetWindowThreadProcessId(hWnd, out pid);
+        if (pid == targetPid && IsWindowVisible(hWnd)) {
+          ShowWindowAsync(hWnd, 0);
+          hidAny = true;
+        }
+        return true;
+      }, IntPtr.Zero);
+      return hidAny;
+    }
+  }
+}
+'@ -ErrorAction SilentlyContinue
+[Console]::Out.WriteLine('READY')
+[Console]::Out.Flush()
+$pidLine = [Console]::In.ReadLine()
+if (-not $pidLine) { exit 0 }
+$targetPid = [uint32]$pidLine.Trim()
+for ($i = 0; $i -lt 20000; $i++) {
+  [NeonBridge.Win32Hide]::HideByPid($targetPid) | Out-Null
+  if (($i % 40) -eq 39) {
+    if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { exit 0 }
+  }
+  Start-Sleep -Milliseconds 15
+}
+`;
+    const ps = spawn('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', encodePsCommand(psScript)], {
+      detached: false,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true
+    });
+    const readyPromise = new Promise((res) => {
+      let buf = '';
+      const timer = setTimeout(() => res(false), 3000);
+      ps.stdout.on('data', (d) => {
+        buf += d.toString();
+        if (buf.includes('READY')) {
+          clearTimeout(timer);
+          res(true);
+        }
+      });
+      ps.on('error', () => { clearTimeout(timer); res(false); });
+      ps.on('exit', () => { clearTimeout(timer); res(false); });
+    });
+    return { ps, readyPromise };
+  } catch (_) {
+    return null;
+  }
 }
 
 function isExtensionInstalledInProfile(profileDir) {
@@ -79,12 +186,16 @@ async function runExtensionAttempt({
     let settled = false;
     let handshakeDone = false;
     let proc = null;
+    let hideProc = null;
     let handshakeTimer = null;
     let hardTimer = null;
 
     const cleanup = (killBrowser = false) => {
       if (handshakeTimer) clearTimeout(handshakeTimer);
       if (hardTimer) clearTimeout(hardTimer);
+      if (hideProc) {
+        try { hideProc.kill(); } catch (_) {}
+      }
       try { server.close(); } catch (_) {}
       if (killBrowser && !wasAlreadyOpen) {
         stopProfileChrome(profileDir);
@@ -161,19 +272,39 @@ async function runExtensionAttempt({
       });
     });
 
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(0, '127.0.0.1', async () => {
       const { port } = server.address();
       const base = targetUrl.split('#')[0];
       const launchUrl = `${base}#neon_job=${jobId}&neon_port=${port}`;
 
       console.log(`[ExtensionTransport] Launching clean Chrome (0% CDP) Profile ${activeProfile.index} (${activeProfile.name})...`);
-      proc = spawn(chromeExe, [
+      let hider = null;
+      if (!wasAlreadyOpen) {
+        clearCrashState(profileDir);
+        hider = startWindowHider();
+        if (hider) {
+          await hider.readyPromise;
+          hideProc = hider.ps;
+        }
+      }
+      const launchArgs = [
         `--user-data-dir=${profileDir}`,
         '--no-first-run',
         '--no-default-browser-check',
+        '--disable-session-crashed-bubble',
+        '--noerrdialogs',
+        '--disable-backgrounding-occluded-windows',
+        '--disable-renderer-backgrounding',
         '--window-size=1440,900',
         launchUrl
-      ], { detached: false, stdio: 'ignore' });
+      ];
+      proc = spawn(chromeExe, launchArgs, { detached: false, stdio: 'ignore' });
+      if (hider && hider.ps && proc && proc.pid) {
+        try {
+          hider.ps.stdin.write(`${proc.pid}\n`);
+          hider.ps.stdin.end();
+        } catch (_) {}
+      }
 
       proc.on('error', (e) => {
         const err = new Error(`Failed to launch Chrome: ${e.message}`);

@@ -304,7 +304,11 @@ async function runExtensionAttempt({
         '--noerrdialogs',
         '--disable-backgrounding-occluded-windows',
         '--disable-renderer-backgrounding',
-        '--window-size=1440,900',
+        '--blink-settings=imagesEnabled=false',
+        '--js-flags=--max-old-space-size=1536',
+        '--disk-cache-size=1',
+        '--media-cache-size=1',
+        '--window-size=900,650',
         launchUrl
       ];
       proc = spawn(chromeExe, launchArgs, { detached: false, stdio: 'ignore' });

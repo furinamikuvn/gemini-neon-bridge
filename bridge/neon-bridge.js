@@ -83,7 +83,7 @@ async function runLoginMode(profileIndex) {
   fs.mkdirSync(prof.profileDir, { recursive: true });
   pool.cleanZombieLocks(prof.profileDir);
   const chromeExe = findChromeExecutable() || 'chrome.exe';
-  const launchCmd = `"${chromeExe}" --user-data-dir="${prof.profileDir}" https://gemini.google.com/app`;
+  const launchCmd = `"${chromeExe}" --user-data-dir="${prof.profileDir}" --window-position=100,100 --window-size=1280,820 https://gemini.google.com/app`;
   try { execSync(`powershell -NoProfile -Command "Set-Clipboard -Value '${launchCmd.replace(/'/g, "''")}'"`, { stdio: 'ignore' }); } catch (_) {}
   console.log('='.repeat(72));
   console.log(`[NEON BRIDGE - LOGIN PROFILE ${profileIndex}]`);
@@ -102,7 +102,7 @@ async function runInstallExtension(profileIndex) {
   fs.mkdirSync(prof.profileDir, { recursive: true });
   const installed = isExtensionInstalledInProfile(prof.profileDir);
   const chromeExe = findChromeExecutable() || 'chrome.exe';
-  const cmd = `"${chromeExe}" --user-data-dir="${prof.profileDir}" "https://gemini.google.com/app"`;
+  const cmd = `"${chromeExe}" --user-data-dir="${prof.profileDir}" --window-position=100,100 --window-size=1280,820 "https://gemini.google.com/app"`;
   try { execSync(`powershell -NoProfile -Command "Set-Clipboard -Value '${EXTENSION_DIR.replace(/'/g, "''")}'"`, { stdio: 'ignore' }); } catch (_) {}
   console.log('='.repeat(72));
   console.log(`[ZERO-CDP EXTENSION SETUP - PROFILE ${profileIndex}]`);

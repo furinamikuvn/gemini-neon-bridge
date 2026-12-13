@@ -491,13 +491,52 @@
         initMsgCount
       });
 
-      const sendBtn = document.querySelector('button[aria-label*="Gửi tin nhắn"], button[aria-label*="Gửi"], button[aria-label*="Send message"], button[aria-label*="Send"], button.send-button, [data-test-id="send-button"]');
-      if (sendBtn && isVisible(sendBtn)) {
+      const findSendBtn = () => {
+        const selectors = [
+          'button.send-button',
+          '[data-test-id="send-button"]',
+          'button[aria-label="Gửi tin nhắn"]',
+          'button[aria-label="Send message"]',
+          'button[aria-label*="Gửi tin nhắn"]',
+          'button[aria-label*="Send message"]'
+        ];
+        for (const sel of selectors) {
+          const btn = document.querySelector(sel);
+          if (btn && isVisible(btn)) return btn;
+        }
+        return null;
+      };
+
+      let sendBtn = null;
+      for (let w = 0; w < 10; w++) {
+        sendBtn = findSendBtn();
+        if (sendBtn && !sendBtn.disabled && sendBtn.getAttribute('aria-disabled') !== 'true') break;
+        await sleep(200);
+      }
+
+      if (sendBtn) {
         sendBtn.click();
       } else {
         editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
       }
       await sleep(1500);
+
+      const postClickLen = (editor.innerText || editor.textContent || '').trim().length;
+      if (postClickLen > 10) {
+        editor.focus();
+        const enterInit = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+        editor.dispatchEvent(new KeyboardEvent('keydown', enterInit));
+        editor.dispatchEvent(new KeyboardEvent('keypress', enterInit));
+        editor.dispatchEvent(new KeyboardEvent('keyup', enterInit));
+        await sleep(1200);
+        if ((editor.innerText || editor.textContent || '').trim().length > 10) {
+          const retryBtn = findSendBtn();
+          if (retryBtn && !retryBtn.disabled && retryBtn.getAttribute('aria-disabled') !== 'true') {
+            retryBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+          }
+          await sleep(1200);
+        }
+      }
 
       const startTime = Date.now();
       const baseTimeoutMs = (job.timeoutSec || 600) * 1000;

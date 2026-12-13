@@ -90,15 +90,24 @@ namespace NeonBridge {
     [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
-    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+    [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     public static bool HideByPid(uint targetPid) {
       bool hidAny = false;
       EnumWindows((hWnd, lParam) => {
         uint pid = 0;
         GetWindowThreadProcessId(hWnd, out pid);
         if (pid == targetPid && IsWindowVisible(hWnd)) {
-          ShowWindowAsync(hWnd, 0);
-          hidAny = true;
+          RECT r;
+          if (GetWindowRect(hWnd, out r) && r.Left > -2000) {
+            int ex = GetWindowLong(hWnd, -20);
+            SetWindowLong(hWnd, -20, (ex | 0x00000080) & ~0x00040000);
+            SetWindowPos(hWnd, (IntPtr)1, -3200, -3200, 1440, 900, 0x0010);
+            hidAny = true;
+          }
         }
         return true;
       }, IntPtr.Zero);

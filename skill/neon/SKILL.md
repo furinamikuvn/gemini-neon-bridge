@@ -90,3 +90,6 @@ node bridge/neon-bridge.js `
   - Nếu connector `LocalReadOnly` đã nạp **`read_code_batch`**, ưu tiên gom tối đa `10` vùng (`2500` dòng/vùng, tổng `500 KB`) vào 1–2 lần gọi (hoặc `read_file` tới `500 KB`).
   - Nếu chưa làm mới connector (chỉ có `read_file_lines`), hãy ghim sẵn danh sách `3–8` vùng `file:start-end` trong prompt và dặn rõ chỉ gọi tối đa `8–10` tool calls/lượt; khi cần kiểm toán thêm vùng khác thì nối tiếp bằng `--continue`.
   - Nếu một URL chat cũ đã rơi vào trạng thái `tool = 0`, hãy dùng `--new` để mở phiên chat mới thay vì `--continue` vào chính URL đó.
+- **Trần đầu ra mỗi lượt (`maxOutputTokens`) & Phân vai Song Não:**
+  - Server Gemini Web giới hạn độ dài đầu ra mỗi lượt (~18.000–30.000+ ký tự). **Cấm bắt `4 Neon` vừa phân tích vừa viết lại toàn bộ tệp code dài hàng trăm dòng**; chỉ yêu cầu xuất **phân tích, thiết kế, trích dẫn `file:line` lỗi và diff/interface ngắn** (việc code đầy đủ giao cho IDE Agent).
+  - Với dự án lớn, chia nhỏ theo từng Phase/Module hoặc gọi `--continue` khi gặp cờ `TRUNCATED`; không kéo `--continue` quá 10–15 lượt nặng trên 1 chat để tránh phình DOM/RAM (ưu tiên mở `--new` kèm `state_ledger.json`).

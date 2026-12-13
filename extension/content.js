@@ -302,11 +302,12 @@
         const codeEl = node.querySelector('code');
         const langMatch = codeEl ? (codeEl.className || '').match(/language-(\w+)/) : null;
         const lang = langMatch ? langMatch[1] : '';
-        const codeText = (codeEl ? codeEl.innerText : node.innerText).replace(/\n+$/, '');
+        const rawCode = codeEl ? (codeEl.innerText || codeEl.textContent || '') : (node.innerText || node.textContent || '');
+        const codeText = rawCode.replace(/\n+$/, '');
         return `\n\`\`\`${lang}\n${codeText}\n\`\`\`\n\n`;
       }
       if (tag === 'code' && (!node.parentElement || node.parentElement.tagName.toLowerCase() !== 'pre')) {
-        return `\`${node.innerText}\``;
+        return `\`${node.innerText || node.textContent || ''}\``;
       }
       if (tag === 'table') {
         const rows = Array.from(node.querySelectorAll('tr'));
@@ -314,7 +315,7 @@
         const mdRows = [];
         rows.forEach((tr, rowIdx) => {
           const cells = Array.from(tr.querySelectorAll('th, td')).map((c) =>
-            (c.innerText || '').trim().replace(/\r?\n+/g, ' ').replace(/\|/g, '\\|')
+            (c.innerText || c.textContent || '').trim().replace(/\r?\n+/g, ' ').replace(/\|/g, '\\|')
           );
           if (cells.length > 0) {
             mdRows.push(`| ${cells.join(' | ')} |`);
